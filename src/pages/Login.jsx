@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { api } from '../api.js';
+import logo from '../assets/logo-karagallitos.png';
 
 export default function Login({ onLogin }) {
   const [usuario, setUsuario] = useState('');
@@ -15,9 +16,10 @@ export default function Login({ onLogin }) {
   return (
     <div className="login">
       <div className="izq">
-        {/* Reemplazar por el logo final de los tres gallitos (SVG) */}
-        <div className="marca">K'aragallitos</div>
-        <div>Pollos a la brasa · Sistema de ventas</div>
+        <div className="logo-login">
+          <img src={logo} alt="K'aragallitos" />
+        </div>
+        <div className="subtitulo-login">Pollos a la brasa · Sistema de ventas</div>
       </div>
       <div className="der">
         <form onSubmit={enviar}>
