@@ -140,6 +140,50 @@ async function initDb(dirOverride) {
       precio_cents INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_pedidos_estado ON pedidos(estado);
+    CREATE TABLE IF NOT EXISTS auditoria (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      fecha TEXT NOT NULL,
+      hora TEXT NOT NULL,
+      usuario_id INTEGER,
+      usuario TEXT NOT NULL,
+      accion TEXT NOT NULL,
+      detalle TEXT DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_auditoria_fecha ON auditoria(fecha);
+    CREATE TABLE IF NOT EXISTS config (
+      clave TEXT PRIMARY KEY,
+      valor TEXT DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS gastos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      fecha TEXT NOT NULL,
+      hora TEXT NOT NULL,
+      descripcion TEXT NOT NULL,
+      monto_cents INTEGER NOT NULL,
+      metodo TEXT NOT NULL DEFAULT 'Efectivo' CHECK (metodo IN ('Efectivo','QR')),
+      usuario_id INTEGER,
+      usuario TEXT DEFAULT '',
+      creado_en TEXT DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_gastos_fecha ON gastos(fecha);
+    CREATE TABLE IF NOT EXISTS cierres_caja (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      fecha TEXT UNIQUE NOT NULL,
+      fondo_inicial_cents INTEGER NOT NULL DEFAULT 0,
+      ingresos_efectivo_cents INTEGER NOT NULL DEFAULT 0,
+      devoluciones_efectivo_cents INTEGER NOT NULL DEFAULT 0,
+      gastos_efectivo_cents INTEGER NOT NULL DEFAULT 0,
+      esperado_efectivo_cents INTEGER NOT NULL DEFAULT 0,
+      contado_efectivo_cents INTEGER NOT NULL DEFAULT 0,
+      diferencia_cents INTEGER NOT NULL DEFAULT 0,
+      ingresos_qr_cents INTEGER NOT NULL DEFAULT 0,
+      devoluciones_qr_cents INTEGER NOT NULL DEFAULT 0,
+      gastos_qr_cents INTEGER NOT NULL DEFAULT 0,
+      observacion TEXT DEFAULT '',
+      usuario TEXT DEFAULT '',
+      creado_en TEXT DEFAULT '',
+      actualizado_en TEXT DEFAULT ''
+    );
   `);
 
   // Migración: columnas de seguridad (también actualiza bases creadas antes)

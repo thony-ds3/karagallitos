@@ -36,4 +36,7 @@ contextBridge.exposeInMainWorld('api', {
   // usuarios
   listarUsuarios: call('usuarios:listar'),
   guardarUsuario: call('usuarios:guardar'),
+  // licencia
+  licenciaEstado: call('licencia:estado'),
+  licenciaActivar: call('licencia:activar'),
 });

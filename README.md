@@ -51,5 +51,21 @@ Productos, Cancelaciones y Anuladas (las anuladas no suman a ningún total).
 Gestión (año) -> mes -> semanas. Semanas: 1-7, 8-14, 15-21, 22-28 y 29-fin de mes.
 Incluye consulta "desde / hasta" con unidades vendidas, tickets y dinero ingresado.
 
+## Licencias y versión de prueba
+- La app trabaja **15 días en modo prueba** desde el primer uso. Al vencer, el login pide un código de licencia; también se puede activar o renovar desde el menú **Licencia** (solo admin).
+- Los códigos se generan **sin internet** y van firmados con la clave privada del proveedor:
+      node scripts/generar-licencia.js --cliente "Pollería El Buen Sabor" --tipo full
+      node scripts/generar-licencia.js --cliente "Pollería El Buen Sabor" --tipo anual --dias 365
+      node scripts/generar-licencia.js --cliente "Pollería El Buen Sabor" --tipo anual --expira 2027-12-31
+      npm run -s licencia -- --cliente "Pollería El Buen Sabor" --tipo full
+- **Por equipo (opcional):** la app muestra un *Código de este equipo* (ej. `A1B2-C3D4-E5F6`) en Login y en Licencia. Para que el código solo funcione en esa PC:
+      node scripts/generar-licencia.js --cliente "Pollería El Buen Sabor" --tipo full --equipo A1B2-C3D4-E5F6
+      node scripts/generar-licencia.js --cliente "Pollería El Buen Sabor" --tipo full --este-equipo
+  Sin `--equipo`, la licencia sirve en cualquier PC del cliente.
+- **Clave privada:** vive fuera del repositorio en `%USERPROFILE%\.karagallitos-licencias\private.pem` (o `KARA_LICENSE_PRIVATE_KEY` / `--clave-privada`). **Nunca se sube al repositorio** (`.gitignore` bloquea `*.pem`, `*.key`, `*.pfx`). Guarda una copia de seguridad en un lugar seguro (USB o gestor de contraseñas).
+- **Si se pierde la clave privada o hay que rotarla:** ejecuta `npm run claves -- --forzar` (respalda la anterior como `private-anterior-AAAA...pem`), actualiza `PUBLIC_KEY` en `electron/licencia.js` (el script lo hace) y recompila con `npm run build && npm run dist`. Las licencias ya entregadas dejan de ser válidas.
+- **Prueba y reloj:** el inicio de la prueba y la última fecha vista se guardan también en `%LOCALAPPDATA%\Karagallitos\licencia-estado.json`, fuera de la base de datos. Borrar `%APPDATA%\karagallitos` no reinicia la prueba, y retrasar el reloj no alarga la vigencia (es una medida disuasoria, no una protección absoluta).
+- El código de equipo es un hash del nombre del equipo, sistema, arquitectura y placas de red. Si cambias de PC o de placa, pide una licencia nueva.
+
 ## Datos
 SQLite (sql.js, sin compilar) en `%APPDATA%/karagallitos/data/karagallitos.db`, con respaldo diario en `respaldos/`.

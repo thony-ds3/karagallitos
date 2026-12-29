@@ -8,6 +8,7 @@ import Productos from './pages/Productos.jsx';
 import Reporte from './pages/Reporte.jsx';
 import Gestiones from './pages/Gestiones.jsx';
 import Usuarios from './pages/Usuarios.jsx';
+import Licencia from './pages/Licencia.jsx';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -32,6 +33,7 @@ export default function App() {
         {admin && <Item id="reporte">Reporte diario</Item>}
         {admin && <Item id="gestiones">Gestiones</Item>}
         {admin && <Item id="usuarios">Usuarios</Item>}
+        {admin && <Item id="licencia">Licencia</Item>}
         {admin && <button onClick={() => api.abrirCocina()}>Abrir pantalla de cocina</button>}
         <button onClick={salir}>Cerrar sesión</button>
         <div className="yo">{user.usuario} · {admin ? 'Administrador' : 'Cajero'}</div>
@@ -42,6 +44,7 @@ export default function App() {
       {vista === 'reporte' && admin && <Reporte />}
       {vista === 'gestiones' && admin && <Gestiones />}
       {vista === 'usuarios' && admin && <Usuarios />}
+      {vista === 'licencia' && admin && <Licencia />}
     </div>
   );
 }

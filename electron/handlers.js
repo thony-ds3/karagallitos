@@ -4,6 +4,7 @@ const ExcelJS = require('exceljs');
 const path = require('path');
 const { getDb } = require('./db');
 const { abrirCocina } = require('./windows');
+const licencia = require('./licencia');
 
 // Sesión por ventana: cada ventana (caja, cocina) tiene su propio estado.
 // La cocina no usa un usuario: se autoriza al abrirla y solo puede consultar
@@ -34,6 +35,46 @@ const parseMonto = (v) => {
 };
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const pad = (n) => String(n).padStart(2, '0');
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtFecha = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseFecha = (s) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return d.getFullYear() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]) ? d : null;
+};
+const fechaValida = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !!parseFecha(s);
+const sumarDias = (s, n) => { const d = parseFecha(s); d.setDate(d.getDate() + n); return fmtFecha(d); };
+
+// Rangos del reporte comparativo: período actual y el anterior equivalente.
+function rangoComparativo(periodo, fechaRef) {
+  const ref = parseFecha(fechaRef) || parseFecha(ahora().fecha);
+  let ini, fin, pIni, pFin, etiqueta, etiquetaAnterior;
+  if (periodo === 'semana') {
+    const off = (ref.getDay() + 6) % 7; // lunes = 0
+    ini = new Date(ref); ini.setDate(ref.getDate() - off);
+    fin = new Date(ini); fin.setDate(ini.getDate() + 6);
+    pIni = new Date(ini); pIni.setDate(ini.getDate() - 7);
+    pFin = new Date(ini); pFin.setDate(ini.getDate() - 1);
+    etiqueta = `${fmtFecha(ini)} al ${fmtFecha(fin)}`;
+    etiquetaAnterior = `${fmtFecha(pIni)} al ${fmtFecha(pFin)}`;
+  } else if (periodo === 'mes') {
+    ini = new Date(ref.getFullYear(), ref.getMonth(), 1);
+    fin = new Date(ref.getFullYear(), ref.getMonth() + 1, 0);
+    pIni = new Date(ref.getFullYear(), ref.getMonth() - 1, 1);
+    pFin = new Date(ref.getFullYear(), ref.getMonth(), 0);
+    etiqueta = `${MESES[ini.getMonth()]} ${ini.getFullYear()}`;
+    etiquetaAnterior = `${MESES[pIni.getMonth()]} ${pIni.getFullYear()}`;
+  } else {
+    ini = new Date(ref.getFullYear(), 0, 1);
+    fin = new Date(ref.getFullYear(), 11, 31);
+    pIni = new Date(ref.getFullYear() - 1, 0, 1);
+    pFin = new Date(ref.getFullYear() - 1, 11, 31);
+    etiqueta = `${ref.getFullYear()}`;
+    etiquetaAnterior = `${ref.getFullYear() - 1}`;
+  }
+  return { desde: fmtFecha(ini), hasta: fmtFecha(fin), pDesde: fmtFecha(pIni), pHasta: fmtFecha(pFin), etiqueta, etiquetaAnterior };
+}
 
 const ahora = () => {
   const s = new Date().toLocaleString('sv-SE'); // "2026-10-09 19:43:26"
@@ -48,15 +89,189 @@ const SEL_PEDIDO = `
          (SELECT group_concat(cantidad || ' x ' || nombre, ', ') FROM pedido_items WHERE pedido_id=p.id) AS detalle
   FROM pedidos p JOIN usuarios u ON u.id=p.usuario_id`;
 
+// ---------- Impresión (ticket del cliente y comanda de cocina, 80 mm) ----------
+function configNegocio(db) {
+  const get = (clave) => {
+    try { return (db.prepare('SELECT valor FROM config WHERE clave=?').get(clave)?.valor || '').trim(); } catch (_) { return ''; }
+  };
+  return { direccion: get('direccion') || '[DIRECCIÓN]', telefono: get('telefono') || '[TELÉFONO]' };
+}
+
+function nombreItem(it) {
+  const n = String(it.nombre || '');
+  if (it.combo === 1 && !/^combo:/i.test(n)) return `Combo: ${n} + refresco`;
+  return n;
+}
+
+function buildTicketHtml(pedido, items, config) {
+  const lineas = (items || []).map((it) => `<div class="linea"><span>${Number(it.cantidad)} × ${esc(nombreItem(it))}</span><span>Bs ${bs(it.cantidad * it.precio_cents)}</span></div>`).join('');
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"/><style>
+    @page{size:80mm auto;margin:4mm} *{box-sizing:border-box}
+    body{font-family:"Segoe UI",Arial,sans-serif;font-size:12px;color:#000;margin:0}
+    .c{text-align:center}.marca{font-size:22px;font-weight:bold;letter-spacing:1px}.sub{font-size:11px;margin-top:2px}
+    .marcadores{font-size:10px;margin:6px 0;color:#444}.num{font-size:28px;font-weight:bold;text-align:center;margin:8px 0 2px}
+    .lbl{text-align:center;font-size:10px}.datos{font-size:10px;text-align:center;margin:6px 0}
+    hr{border:0;border-top:1px dashed #000;margin:6px 0}
+    .linea{display:flex;justify-content:space-between;gap:8px;font-size:12px;margin:2px 0}
+    .total{font-size:15px;font-weight:bold;display:flex;justify-content:space-between;margin-top:6px}
+    .pie{font-size:10px;text-align:center;margin-top:8px}
+  </style></head><body>
+    <div class="c marca">K'ARAGALLITOS</div>
+    <div class="c sub">Pollos a la brasa</div>
+    <div class="c marcadores">${esc(config.direccion)} · ${esc(config.telefono)}</div><hr/>
+    <div class="num">PEDIDO Nº ${String(pedido.numero).padStart(4, '0')}</div>
+    <div class="lbl">FECHA: ${esc(pedido.fecha)} · ${esc(pedido.hora)}</div>
+    <div class="datos">CAJERO: ${esc(pedido.usuario)}</div><hr/>
+    ${lineas || '<div class="linea">Sin detalle</div>'}<hr/>
+    <div class="total"><span>TOTAL</span><span>Bs ${bs(pedido.total_cents)}</span></div>
+    <div class="total"><span>PAGO</span><span>${esc(pedido.pago)}</span></div><hr/>
+    <div class="pie">Presente este ticket para retirar su pedido${pedido.estado === 'cancelado' ? '<br/><b>PEDIDO CANCELADO</b>' : ''}</div>
+  </body></html>`;
+}
+
+function buildComandaHtml(pedido, items, reimpresion = false) {
+  const lista = items || [];
+  const lineas = lista.map((it) => `<div class="item"><span class="cant">${Number(it.cantidad)} ×</span><span>${esc(nombreItem(it))}</span></div>`).join('');
+  const totalItems = lista.reduce((s, it) => s + Number(it.cantidad || 0), 0);
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"/><style>
+    @page{size:80mm auto;margin:4mm} *{box-sizing:border-box}
+    body{font-family:"Segoe UI",Arial,sans-serif;font-size:14px;color:#000;margin:0}
+    .c{text-align:center}.marca{font-size:24px;font-weight:bold;letter-spacing:1px}
+    .sub{font-size:15px;font-weight:bold;margin-top:4px;letter-spacing:1px}
+    hr{border:0;border-top:2px dashed #000;margin:8px 0}
+    .lbl{text-align:center;font-size:11px;letter-spacing:1px}.num{font-size:44px;font-weight:bold;text-align:center;line-height:1.05;margin:2px 0 4px}
+    .datos{text-align:center;font-size:12px;margin-bottom:4px}
+    .item{display:flex;gap:9px;align-items:flex-start;font-size:20px;font-weight:bold;margin:7px 0;line-height:1.2}
+    .cant{min-width:42px}
+    .pie{font-size:10px;text-align:center;margin-top:8px}
+  </style></head><body>
+    <div class="c marca">K'ARAGALLITOS</div>
+    <div class="c sub">COMANDA DE COCINA${reimpresion ? ' · REIMPRESIÓN' : ''}</div><hr/>
+    <div class="lbl">PEDIDO Nº</div>
+    <div class="num">${String(pedido.numero).padStart(4, '0')}</div>
+    <div class="datos">${esc(pedido.fecha)} · ${esc(pedido.hora)}</div><hr/>
+    ${lineas || '<div class="item">Sin detalle</div>'}<hr/>
+    <div class="pie">${totalItems} ítem${totalItems === 1 ? '' : 's'} · ${reimpresion ? 'Reimpresión de comanda' : 'Comanda generada al cobrar'}</div>
+  </body></html>`;
+}
+
+// Imprime HTML en una ventana oculta con el diálogo de impresión del sistema.
+async function imprimirHtml(html) {
+  const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+  try {
+    await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    return await new Promise((resolve) => {
+      win.webContents.print({ silent: false, printBackground: false }, (ok, motivo) => {
+        try { if (!win.isDestroyed()) win.close(); } catch (_) { /* ya cerrada */ }
+        resolve(ok ? { ok: true } : { ok: false, error: motivo || 'Impresión cancelada' });
+      });
+    });
+  } catch (e) {
+    try { if (!win.isDestroyed()) win.close(); } catch (_) { /* ya cerrada */ }
+    return { ok: false, error: e.message };
+  }
+}
+
 function registerHandlers() {
   const db = getDb();
+
+  // Registro de auditoría: nunca debe interrumpir la operación principal.
+  const auditar = (usuario, accion, detalle = '') => {
+    try {
+      const t = ahora();
+      db.prepare('INSERT INTO auditoria (fecha, hora, usuario_id, usuario, accion, detalle) VALUES (?,?,?,?,?,?)')
+        .run(t.fecha, t.hora, usuario?.id ?? null, usuario?.usuario || 'sistema', accion, String(detalle || '').slice(0, 600));
+    } catch (_) { /* sin auditoría no se bloquea la venta */ }
+  };
+
+  // Movimientos de caja para una fecha (pedidos cobrados ese día, devoluciones y gastos).
+  // Los pedidos cuya venta fue anulada no cuentan como ingreso (el dinero se devolvió).
+  const resumenCaja = (fecha) => {
+    const ing = db.prepare(`SELECT
+        COALESCE(SUM(CASE WHEN p.pago='Efectivo' THEN p.total_cents ELSE 0 END),0) AS ing_ef,
+        COALESCE(SUM(CASE WHEN p.pago='QR' THEN p.total_cents ELSE 0 END),0) AS ing_qr
+      FROM pedidos p LEFT JOIN ventas v ON v.id=p.venta_id
+      WHERE p.fecha=? AND (v.id IS NULL OR v.anulada=0)`).get(fecha);
+    const dev = db.prepare(`SELECT
+        COALESCE(SUM(CASE WHEN pago='Efectivo' THEN devuelto_cents ELSE 0 END),0) AS dev_ef,
+        COALESCE(SUM(CASE WHEN pago='QR' THEN devuelto_cents ELSE 0 END),0) AS dev_qr
+      FROM pedidos WHERE estado='cancelado' AND substr(cancelado_en,1,10)=?`).get(fecha);
+    const gastos = db.prepare('SELECT * FROM gastos WHERE fecha=? ORDER BY hora DESC, id DESC').all(fecha);
+    const gastosEfectivo = gastos.filter((g) => g.metodo === 'Efectivo').reduce((a, g) => a + g.monto_cents, 0);
+    const gastosQR = gastos.filter((g) => g.metodo === 'QR').reduce((a, g) => a + g.monto_cents, 0);
+    const cierre = db.prepare('SELECT * FROM cierres_caja WHERE fecha=?').get(fecha) || null;
+    return {
+      fecha,
+      ingresosEfectivo: ing.ing_ef,
+      ingresosQR: ing.ing_qr,
+      devolucionesEfectivo: dev.dev_ef,
+      devolucionesQR: dev.dev_qr,
+      gastosEfectivo,
+      gastosQR,
+      gastos,
+      cierre,
+    };
+  };
+
+  // Resumen de caja con el efectivo esperado en el cajón y lo esperado por QR.
+  const resumenCajaCompleto = (fecha, fondoInicial = null) => {
+    const r = resumenCaja(fecha);
+    const fondo = fondoInicial !== null ? fondoInicial : (r.cierre?.fondo_inicial_cents || 0);
+    const esperadoEfectivo = fondo + r.ingresosEfectivo - r.devolucionesEfectivo - r.gastosEfectivo;
+    const esperadoQR = r.ingresosQR - r.devolucionesQR - r.gastosQR;
+    return { ...r, fondoInicial: fondo, esperadoEfectivo, esperadoQR };
+  };
+
+  const metricasRango = (desde, hasta) => {
+    const v = db.prepare('SELECT COUNT(*) AS tickets, COALESCE(SUM(total_cents),0) AS total FROM ventas WHERE fecha BETWEEN ? AND ? AND anulada=0').get(desde, hasta);
+    const u = db.prepare(`SELECT COALESCE(SUM(i.cantidad * (1 + i.combo)),0) AS unidades
+      FROM venta_items i JOIN ventas v ON v.id=i.venta_id
+      WHERE v.fecha BETWEEN ? AND ? AND v.anulada=0`).get(desde, hasta).unidades;
+    const d = db.prepare(`SELECT COALESCE(SUM(devuelto_cents),0) AS devuelto
+      FROM pedidos WHERE estado='cancelado' AND substr(cancelado_en,1,10) BETWEEN ? AND ?`).get(desde, hasta).devuelto;
+    return {
+      tickets: v.tickets,
+      total: v.total,
+      unidades: u,
+      devuelto: d,
+      neto: v.total - d,
+      promedio: v.tickets ? Math.round(v.total / v.tickets) : 0,
+    };
+  };
+
+  // ---------- LICENCIA (público: se usa también desde el login) ----------
+  ipcMain.handle('licencia:estado', (e) => {
+    if (esCocina(e)) throw new Error('No permitido');
+    return licencia.estado(db);
+  });
+  ipcMain.handle('licencia:activar', (e, clave) => {
+    if (esCocina(e)) throw new Error('No permitido');
+    const r = licencia.activar(db, clave);
+    if (r.ok) {
+      const s = sesionDe(e) || { usuario: 'sistema' };
+      const est = r.estado;
+      auditar(s, 'licencia_activar', `${est.cliente || ''} (${est.tipo || ''}${est.expira ? `, vence ${est.expira}` : ', permanente'})`);
+    }
+    return r;
+  });
 
   // ---------- AUTH ----------
   ipcMain.handle('auth:login', (e, usuario, clave) => {
     if (esCocina(e)) return { ok: false, error: 'La pantalla de cocina no inicia sesión' };
+    const est = licencia.estado(db);
+    if (!licencia.permitido(est)) {
+      const msg = est.estado === 'vencida' && est.motivo === 'prueba'
+        ? 'La prueba gratuita terminó. Activa tu licencia para continuar.'
+        : `Licencia no válida${est.error ? `: ${est.error}` : ''}. Activa tu licencia para continuar.`;
+      return { ok: false, error: msg, licencia: est };
+    }
     const MAL = { ok: false, error: 'Usuario o contraseña incorrectos' };
-    const u = db.prepare('SELECT * FROM usuarios WHERE usuario=? AND activo=1').get(String(usuario).trim().toLowerCase());
-    if (!u) return MAL;
+    const nombre = String(usuario).trim().toLowerCase();
+    const u = db.prepare('SELECT * FROM usuarios WHERE usuario=? AND activo=1').get(nombre);
+    if (!u) {
+      auditar({ usuario: nombre || '(vacío)' }, 'login_fallido', 'Usuario inexistente o inactivo');
+      return MAL;
+    }
     if (u.bloqueado_hasta && new Date(u.bloqueado_hasta) > new Date())
       return { ok: false, error: 'Cuenta bloqueada unos minutos por intentos fallidos' };
 
@@ -64,14 +279,17 @@ function registerHandlers() {
       if (u.intentos + 1 >= 5) {
         db.prepare('UPDATE usuarios SET intentos=0, bloqueado_hasta=? WHERE id=?')
           .run(new Date(Date.now() + 5 * 60000).toISOString(), u.id);
+        auditar({ id: u.id, usuario: u.usuario }, 'login_fallido', 'Cuenta bloqueada 5 minutos por intentos fallidos');
       } else {
         db.prepare('UPDATE usuarios SET intentos=? WHERE id=?').run(u.intentos + 1, u.id);
+        auditar({ id: u.id, usuario: u.usuario }, 'login_fallido', `Intento fallido ${u.intentos + 1} de 5`);
       }
       return MAL;
     }
     db.prepare('UPDATE usuarios SET intentos=0, bloqueado_hasta=NULL WHERE id=?').run(u.id);
     const s = { id: u.id, usuario: u.usuario, rol: u.rol, debeCambiar: !!u.debe_cambiar_clave };
     sesiones.set(idVentana(e), s);
+    auditar(s, 'login', `Inicio de sesión (${u.rol})`);
     return { ok: true, user: { id: s.id, usuario: s.usuario, rol: s.rol, debeCambiarClave: s.debeCambiar } };
   });
   ipcMain.handle('auth:logout', (e) => { sesiones.delete(idVentana(e)); return true; });
@@ -82,6 +300,7 @@ function registerHandlers() {
     if (nueva === 'admin123') return { ok: false, error: 'Elige una contraseña distinta a la inicial' };
     db.prepare('UPDATE usuarios SET clave_hash=?, debe_cambiar_clave=0 WHERE id=?').run(bcrypt.hashSync(nueva, 10), s.id);
     s.debeCambiar = false;
+    auditar(s, 'cambio_clave', 'El usuario cambió su contraseña');
     return { ok: true };
   });
 
@@ -92,7 +311,7 @@ function registerHandlers() {
     return db.prepare(`SELECT * FROM productos ${todos ? '' : 'WHERE activo=1'} ORDER BY categoria, nombre`).all();
   });
   ipcMain.handle('productos:guardar', (e, p) => {
-    requireAdmin(e);
+    const s = requireAdmin(e);
     const nombre = String(p.nombre || '').trim();
     if (!nombre || nombre.length > 60) return { ok: false, error: 'El nombre es obligatorio (máximo 60 caracteres)' };
     if (!['Platos', 'Refrescos', 'Extras'].includes(p.categoria)) return { ok: false, error: 'Categoría inválida' };
@@ -104,12 +323,25 @@ function registerHandlers() {
       if (con === null || con <= 0) return { ok: false, error: 'El precio del combo: solo números mayores a 0, con hasta 2 decimales' };
       if (con <= solo) return { ok: false, error: 'El precio del combo (plato + refresco) debe ser mayor al precio solo' };
     }
+    const presentacion = String(p.presentacion || '').trim();
+    const activo = p.activo ? 1 : 0;
     if (p.id) {
+      const old = db.prepare('SELECT * FROM productos WHERE id=?').get(p.id);
+      if (!old) return { ok: false, error: 'Producto no encontrado' };
       db.prepare(`UPDATE productos SET nombre=?, categoria=?, presentacion=?, precio_cents=?, precio_con_refresco_cents=?, activo=? WHERE id=?`)
-        .run(nombre, p.categoria, String(p.presentacion || '').trim(), solo, con, p.activo ? 1 : 0, p.id);
+        .run(nombre, p.categoria, presentacion, solo, con, activo, p.id);
+      const cambios = [];
+      if (old.nombre !== nombre) cambios.push(`nombre: "${old.nombre}" → "${nombre}"`);
+      if (old.categoria !== p.categoria) cambios.push(`categoría: ${old.categoria} → ${p.categoria}`);
+      if ((old.presentacion || '') !== presentacion) cambios.push(`presentación: "${old.presentacion || ''}" → "${presentacion}"`);
+      if (old.precio_cents !== solo) cambios.push(`precio: Bs ${bs(old.precio_cents)} → Bs ${bs(solo)}`);
+      if ((old.precio_con_refresco_cents || null) !== con) cambios.push(`precio combo: ${old.precio_con_refresco_cents ? `Bs ${bs(old.precio_con_refresco_cents)}` : '—'} → ${con ? `Bs ${bs(con)}` : '—'}`);
+      if (!!old.activo !== !!activo) cambios.push(`estado: ${old.activo ? 'activo' : 'inactivo'} → ${activo ? 'activo' : 'inactivo'}`);
+      auditar(s, 'producto_editar', `Producto #${p.id} "${nombre}": ${cambios.length ? cambios.join('; ') : 'sin cambios'}`);
     } else {
       db.prepare(`INSERT INTO productos (nombre, categoria, presentacion, precio_cents, precio_con_refresco_cents) VALUES (?,?,?,?,?)`)
-        .run(nombre, p.categoria, String(p.presentacion || '').trim(), solo, con);
+        .run(nombre, p.categoria, presentacion, solo, con);
+      auditar(s, 'producto_crear', `"${nombre}" (${p.categoria}) · Bs ${bs(solo)}${con ? ` · combo Bs ${bs(con)}` : ''}`);
     }
     return { ok: true };
   });
@@ -120,13 +352,15 @@ function registerHandlers() {
     return db.prepare('SELECT id, usuario, rol, activo FROM usuarios ORDER BY usuario').all();
   });
   ipcMain.handle('usuarios:guardar', (e, u) => {
-    requireAdmin(e);
+    const s = requireAdmin(e);
     const nombre = String(u.usuario || '').trim().toLowerCase();
     if (!/^[a-z0-9_.]{3,20}$/.test(nombre)) return { ok: false, error: 'Usuario: 3 a 20 letras, números, punto o guion bajo' };
     if (!['admin', 'cajero'].includes(u.rol)) return { ok: false, error: 'Rol inválido' };
     if ((!u.id || u.clave) && (!u.clave || u.clave.length < 6)) return { ok: false, error: 'La contraseña necesita al menos 6 caracteres' };
     try {
       if (u.id) {
+        const old = db.prepare('SELECT * FROM usuarios WHERE id=?').get(u.id);
+        if (!old) return { ok: false, error: 'Usuario no encontrado' };
         const quitaAdmin = u.rol !== 'admin' || !u.activo;
         if (quitaAdmin) {
           const otros = db.prepare("SELECT COUNT(*) AS n FROM usuarios WHERE rol='admin' AND activo=1 AND id<>?").get(u.id).n;
@@ -137,9 +371,16 @@ function registerHandlers() {
           db.prepare('UPDATE usuarios SET clave_hash=?, debe_cambiar_clave=1, intentos=0, bloqueado_hasta=NULL WHERE id=?')
             .run(bcrypt.hashSync(u.clave, 10), u.id);
         }
+        const cambios = [];
+        if (old.usuario !== nombre) cambios.push(`usuario: ${old.usuario} → ${nombre}`);
+        if (old.rol !== u.rol) cambios.push(`rol: ${old.rol} → ${u.rol}`);
+        if (!!old.activo !== !!u.activo) cambios.push(`estado: ${old.activo ? 'activo' : 'inactivo'} → ${u.activo ? 'activo' : 'inactivo'}`);
+        if (u.clave) cambios.push('contraseña restablecida');
+        auditar(s, 'usuario_editar', `Usuario #${u.id} "${nombre}": ${cambios.length ? cambios.join('; ') : 'sin cambios'}`);
       } else {
         db.prepare('INSERT INTO usuarios (usuario, clave_hash, rol, debe_cambiar_clave) VALUES (?,?,?,1)')
           .run(nombre, bcrypt.hashSync(u.clave, 10), u.rol);
+        auditar(s, 'usuario_crear', `"${nombre}" (${u.rol})`);
       }
     } catch (e) {
       return { ok: false, error: e.message.includes('UNIQUE') ? 'Ese usuario ya existe' : e.message };
@@ -226,8 +467,14 @@ function registerHandlers() {
       if (dev > p.total_cents) throw new Error(`El monto devuelto no puede superar lo pagado (${bs(p.total_cents)})`);
       db.prepare("UPDATE pedidos SET estado='cancelado', devuelto_cents=?, motivo=?, cancelado_en=?, cancelado_por=? WHERE id=?")
         .run(dev, razon, ahora().ts, s.id, id);
+      return { numero: p.numero, total: p.total_cents, devuelto: dev };
     });
-    try { cancelar(); avisar(); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
+    try {
+      const r = cancelar();
+      avisar();
+      auditar(s, 'pedido_cancelar', `Pedido #${r.numero} (pagó Bs ${bs(r.total)}) · devuelto Bs ${bs(r.devuelto)} · motivo: ${razon}`);
+      return { ok: true };
+    } catch (e) { return { ok: false, error: e.message }; }
   });
 
   // Cocina: marca "listo" (el cajero lo ve y lo entrega al cliente)
@@ -246,7 +493,7 @@ function registerHandlers() {
   });
 
   ipcMain.handle('cocina:abrir', (e) => {
-    requireAdmin(e);
+    const s = requireAdmin(e);
     const win = abrirCocina();
     if (win) {
       const id = win.webContents.id;
@@ -255,13 +502,18 @@ function registerHandlers() {
         win.once('closed', () => cocinaIds.delete(id));
       }
     }
+    auditar(s, 'cocina_abrir', 'Abrió la pantalla de cocina');
     return { ok: true };
   });
 
   // Anular una venta ya entregada (solo admin). Nunca se borra: queda marcada.
   ipcMain.handle('ventas:anular', (e, id) => {
     const s = requireAdmin(e);
+    const v = db.prepare('SELECT * FROM ventas WHERE id=?').get(id);
+    if (!v) return { ok: false, error: 'Venta no encontrada' };
+    if (v.anulada) return { ok: false, error: 'La venta ya está anulada' };
     db.prepare("UPDATE ventas SET anulada=1, anulada_por=?, anulada_en=datetime('now','localtime') WHERE id=?").run(s.id, id);
+    auditar(s, 'venta_anular', `Ticket #${String(v.ticket).padStart(4, '0')} · Bs ${bs(v.total_cents)} · pago ${v.pago}`);
     return { ok: true };
   });
 
@@ -286,6 +538,42 @@ function registerHandlers() {
       promedio: validas.length ? Math.round(total / validas.length) : 0 };
   };
   ipcMain.handle('reportes:dia', (e, fecha) => { requireAdmin(e); return reporteDia(fecha); });
+
+  // Reporte comparativo: período actual vs. período anterior equivalente,
+  // con desglose de ventas por hora, por cajero y por forma de pago.
+  ipcMain.handle('reportes:comparativo', (e, { periodo = 'semana', fecha = '' } = {}) => {
+    requireAdmin(e);
+    if (!['semana', 'mes', 'anio'].includes(periodo)) return { ok: false, error: 'Período inválido' };
+    if (fecha && !fechaValida(fecha)) return { ok: false, error: 'Fecha inválida' };
+    const r = rangoComparativo(periodo, fecha || null);
+    const actual = metricasRango(r.desde, r.hasta);
+    const anterior = metricasRango(r.pDesde, r.pHasta);
+    const varPct = (a, b) => (b === 0 ? (a === 0 ? 0 : null) : Math.round(((a - b) / b) * 1000) / 10);
+    const variacion = {
+      total: varPct(actual.total, anterior.total),
+      tickets: varPct(actual.tickets, anterior.tickets),
+      unidades: varPct(actual.unidades, anterior.unidades),
+      neto: varPct(actual.neto, anterior.neto),
+      promedio: varPct(actual.promedio, anterior.promedio),
+      devuelto: varPct(actual.devuelto, anterior.devuelto),
+    };
+    const horas = db.prepare(`SELECT substr(hora,1,2) AS hora, COUNT(*) AS tickets, COALESCE(SUM(total_cents),0) AS total
+                              FROM ventas WHERE fecha BETWEEN ? AND ? AND anulada=0 GROUP BY substr(hora,1,2)`).all(r.desde, r.hasta);
+    const porHoraMap = new Map(horas.map((h) => [h.hora, h]));
+    const porHora = Array.from({ length: 24 }, (_, i) => {
+      const h = pad(i), x = porHoraMap.get(h);
+      return { hora: h, tickets: x?.tickets || 0, total: x?.total || 0 };
+    });
+    const porCajero = db.prepare(`SELECT u.usuario, COUNT(*) AS tickets, COALESCE(SUM(v.total_cents),0) AS total
+                                   FROM ventas v JOIN usuarios u ON u.id=v.usuario_id
+                                   WHERE v.fecha BETWEEN ? AND ? AND v.anulada=0
+                                   GROUP BY u.id, u.usuario ORDER BY total DESC, u.usuario`).all(r.desde, r.hasta)
+      .map((c) => ({ ...c, promedio: c.tickets ? Math.round(c.total / c.tickets) : 0 }));
+    const porPago = db.prepare(`SELECT pago, COUNT(*) AS tickets, COALESCE(SUM(total_cents),0) AS total
+                                 FROM ventas WHERE fecha BETWEEN ? AND ? AND anulada=0
+                                 GROUP BY pago ORDER BY total DESC, pago`).all(r.desde, r.hasta);
+    return { ok: true, periodo, ...r, actual, anterior, variacion, porHora, porCajero, porPago };
+  });
 
   ipcMain.handle('reportes:exportar', async (e, fecha) => {
     requireAdmin(e);

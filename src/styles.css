@@ -42,6 +42,13 @@ th{background:var(--rojo);color:#fff;font-weight:500}
 .login .der{flex:1;display:flex;align-items:center;justify-content:center}
 .login form{width:380px;display:flex;flex-direction:column;gap:16px}
 .login label{display:flex;flex-direction:column;gap:6px;font-weight:500}
+.lic-badge{display:flex;flex-direction:column;gap:2px;align-items:center;text-align:center;padding:8px 16px;border-radius:12px;font-size:14px;max-width:460px}
+.lic-badge b{font-size:15px}
+.lic-badge.activa{background:#DDF4E1;color:#14532D;border:2px solid #1B6E2A}
+.lic-badge.prueba{background:var(--amarillo);color:var(--tinta);border:2px solid var(--tinta)}
+.lic-badge.vencida,.lic-badge.invalida{background:var(--tinta);color:var(--crema);border:2px solid var(--crema)}
+textarea.input{height:auto;min-height:96px;padding:10px 14px;resize:vertical}
+.codigo-licencia{min-height:110px;font-family:Consolas,monospace;font-size:12px;word-break:break-all;line-height:1.4;width:100%}
 
 /* ---- estados de pedido (siempre con texto + ícono, nunca solo color) ---- */
 .badge{display:inline-block;padding:3px 10px;border-radius:999px;font-weight:700;font-size:13px;white-space:nowrap}
