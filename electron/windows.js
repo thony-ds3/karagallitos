@@ -23,9 +23,10 @@ function crearVentana({ hash = '', ...opciones } = {}) {
 let cocina = null;
 // Segunda ventana (para el monitor o TV de la cocina). Solo una a la vez.
 function abrirCocina() {
-  if (cocina && !cocina.isDestroyed()) { cocina.focus(); return; }
+  if (cocina && !cocina.isDestroyed()) { cocina.focus(); return cocina; }
   cocina = crearVentana({ hash: 'cocina', width: 1100, height: 700, title: "Cocina · K'aragallitos" });
   cocina.on('closed', () => { cocina = null; });
+  return cocina;
 }
 
 module.exports = { crearVentana, abrirCocina };

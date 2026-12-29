@@ -5,14 +5,26 @@ const path = require('path');
 const { getDb } = require('./db');
 const { abrirCocina } = require('./windows');
 
-let sesion = null; // usuario actual: { id, usuario, rol, debeCambiar }
+// Sesión por ventana: cada ventana (caja, cocina) tiene su propio estado.
+// La cocina no usa un usuario: se autoriza al abrirla y solo puede consultar
+// pedidos pendientes y marcarlos como listos.
+const sesiones = new Map(); // webContents.id -> { id, usuario, rol, debeCambiar }
+const cocinaIds = new Set(); // webContents.id de la ventana de cocina autorizada
+
+const idVentana = (e) => e?.sender?.id;
+const esCocina = (e) => cocinaIds.has(idVentana(e));
+const sesionDe = (e) => sesiones.get(idVentana(e)) || null;
 
 const bs = (c) => (c / 100).toFixed(2);
-const requireLogin = () => {
-  if (!sesion) throw new Error('Sesión no iniciada');
-  if (sesion.debeCambiar) throw new Error('Debes cambiar tu contraseña primero');
+const requireLogin = (e) => {
+  const s = sesionDe(e);
+  if (!s) throw new Error('Sesión no iniciada');
+  if (s.debeCambiar) throw new Error('Debes cambiar tu contraseña primero');
+  return s;
 };
-const requireAdmin = () => { requireLogin(); if (sesion.rol !== 'admin') throw new Error('Solo el administrador'); };
+const requireAdmin = (e) => { const s = requireLogin(e); if (s.rol !== 'admin') throw new Error('Solo el administrador'); return s; };
+// La cocina autorizada no necesita usuario; una ventana de caja sí.
+const requireCocina = (e) => { if (!esCocina(e)) requireLogin(e); };
 
 // Monto en Bs: solo dígitos y un separador decimal (. o ,), máximo 2 decimales. Devuelve centavos o null.
 const parseMonto = (v) => {
@@ -40,7 +52,8 @@ function registerHandlers() {
   const db = getDb();
 
   // ---------- AUTH ----------
-  ipcMain.handle('auth:login', (_e, usuario, clave) => {
+  ipcMain.handle('auth:login', (e, usuario, clave) => {
+    if (esCocina(e)) return { ok: false, error: 'La pantalla de cocina no inicia sesión' };
     const MAL = { ok: false, error: 'Usuario o contraseña incorrectos' };
     const u = db.prepare('SELECT * FROM usuarios WHERE usuario=? AND activo=1').get(String(usuario).trim().toLowerCase());
     if (!u) return MAL;
@@ -57,27 +70,29 @@ function registerHandlers() {
       return MAL;
     }
     db.prepare('UPDATE usuarios SET intentos=0, bloqueado_hasta=NULL WHERE id=?').run(u.id);
-    sesion = { id: u.id, usuario: u.usuario, rol: u.rol, debeCambiar: !!u.debe_cambiar_clave };
-    return { ok: true, user: { id: u.id, usuario: u.usuario, rol: u.rol, debeCambiarClave: sesion.debeCambiar } };
+    const s = { id: u.id, usuario: u.usuario, rol: u.rol, debeCambiar: !!u.debe_cambiar_clave };
+    sesiones.set(idVentana(e), s);
+    return { ok: true, user: { id: s.id, usuario: s.usuario, rol: s.rol, debeCambiarClave: s.debeCambiar } };
   });
-  ipcMain.handle('auth:logout', () => { sesion = null; return true; });
-  ipcMain.handle('auth:cambiarClave', (_e, nueva) => {
-    if (!sesion) throw new Error('Sesión no iniciada');
+  ipcMain.handle('auth:logout', (e) => { sesiones.delete(idVentana(e)); return true; });
+  ipcMain.handle('auth:cambiarClave', (e, nueva) => {
+    const s = sesionDe(e);
+    if (!s) throw new Error('Sesión no iniciada');
     if (!nueva || nueva.length < 6) return { ok: false, error: 'Mínimo 6 caracteres' };
     if (nueva === 'admin123') return { ok: false, error: 'Elige una contraseña distinta a la inicial' };
-    db.prepare('UPDATE usuarios SET clave_hash=?, debe_cambiar_clave=0 WHERE id=?').run(bcrypt.hashSync(nueva, 10), sesion.id);
-    sesion.debeCambiar = false;
+    db.prepare('UPDATE usuarios SET clave_hash=?, debe_cambiar_clave=0 WHERE id=?').run(bcrypt.hashSync(nueva, 10), s.id);
+    s.debeCambiar = false;
     return { ok: true };
   });
 
   // ---------- PRODUCTOS ----------
-  ipcMain.handle('productos:listar', (_e, todos = false) => {
-    requireLogin();
-    if (todos) requireAdmin();
+  ipcMain.handle('productos:listar', (e, todos = false) => {
+    requireLogin(e);
+    if (todos) requireAdmin(e);
     return db.prepare(`SELECT * FROM productos ${todos ? '' : 'WHERE activo=1'} ORDER BY categoria, nombre`).all();
   });
-  ipcMain.handle('productos:guardar', (_e, p) => {
-    requireAdmin();
+  ipcMain.handle('productos:guardar', (e, p) => {
+    requireAdmin(e);
     const nombre = String(p.nombre || '').trim();
     if (!nombre || nombre.length > 60) return { ok: false, error: 'El nombre es obligatorio (máximo 60 caracteres)' };
     if (!['Platos', 'Refrescos', 'Extras'].includes(p.categoria)) return { ok: false, error: 'Categoría inválida' };
@@ -100,12 +115,12 @@ function registerHandlers() {
   });
 
   // ---------- USUARIOS (solo admin) ----------
-  ipcMain.handle('usuarios:listar', () => {
-    requireAdmin();
+  ipcMain.handle('usuarios:listar', (e) => {
+    requireAdmin(e);
     return db.prepare('SELECT id, usuario, rol, activo FROM usuarios ORDER BY usuario').all();
   });
-  ipcMain.handle('usuarios:guardar', (_e, u) => {
-    requireAdmin();
+  ipcMain.handle('usuarios:guardar', (e, u) => {
+    requireAdmin(e);
     const nombre = String(u.usuario || '').trim().toLowerCase();
     if (!/^[a-z0-9_.]{3,20}$/.test(nombre)) return { ok: false, error: 'Usuario: 3 a 20 letras, números, punto o guion bajo' };
     if (!['admin', 'cajero'].includes(u.rol)) return { ok: false, error: 'Rol inválido' };
@@ -135,8 +150,8 @@ function registerHandlers() {
   // ---------- PEDIDOS ----------
   // El cliente PAGA primero: se crea el pedido en estado "pendiente".
   // Aún NO es una venta registrada: eso ocurre recién al entregarlo.
-  ipcMain.handle('pedidos:crear', (_e, { items, pago }) => {
-    requireLogin();
+  ipcMain.handle('pedidos:crear', (e, { items, pago }) => {
+    const s = requireLogin(e);
     if (!items?.length) return { ok: false, error: 'Pedido vacío' };
     if (!['Efectivo', 'QR'].includes(pago)) return { ok: false, error: 'Forma de pago inválida' };
     if (items.some((i) => !Number.isInteger(i.cantidad) || i.cantidad < 1 || i.cantidad > 99)) return { ok: false, error: 'Cantidad inválida' };
@@ -156,7 +171,7 @@ function registerHandlers() {
       const total = filas.reduce((s, f) => s + f.precio * f.cantidad, 0);
       const numero = db.prepare(`SELECT MAX(COALESCE((SELECT MAX(numero) FROM pedidos),0), COALESCE((SELECT MAX(ticket) FROM ventas),0)) + 1 AS n`).get().n;
       const r = db.prepare('INSERT INTO pedidos (numero, fecha, hora, usuario_id, pago, total_cents) VALUES (?,?,?,?,?,?)')
-        .run(numero, t.fecha, t.hora, sesion.id, pago, total);
+        .run(numero, t.fecha, t.hora, s.id, pago, total);
       const ins = db.prepare('INSERT INTO pedido_items (pedido_id, producto_id, nombre, cantidad, precio_cents, combo) VALUES (?,?,?,?,?,?)');
       filas.forEach((f) => ins.run(r.lastInsertRowid, f.p.id, f.nombre, f.cantidad, f.precio, f.combo ? 1 : 0));
       return { id: r.lastInsertRowid, numero };
@@ -165,11 +180,11 @@ function registerHandlers() {
   });
 
   // Admin: todos los pedidos (filtra por fecha y estado). Cajero: los pendientes + lo de hoy.
-  ipcMain.handle('pedidos:listar', (_e, { fecha = '', estado = '' } = {}) => {
-    requireLogin();
+  ipcMain.handle('pedidos:listar', (e, { fecha = '', estado = '' } = {}) => {
+    const s = requireLogin(e);
     const hoy = ahora().fecha;
     const cond = []; const par = [];
-    if (sesion.rol === 'admin') {
+    if (s.rol === 'admin') {
       if (fecha) { cond.push('(p.fecha=? OR substr(p.entregado_en,1,10)=? OR substr(p.cancelado_en,1,10)=?)'); par.push(fecha, fecha, fecha); }
     } else {
       cond.push(`(p.estado='pendiente' OR p.fecha=? OR substr(COALESCE(p.entregado_en,p.cancelado_en,''),1,10)=?)`);
@@ -180,8 +195,8 @@ function registerHandlers() {
   });
 
   // Entregar: recién aquí el pedido se registra como venta en la base de datos.
-  ipcMain.handle('pedidos:entregar', (_e, id) => {
-    requireLogin();
+  ipcMain.handle('pedidos:entregar', (e, id) => {
+    const s = requireLogin(e);
     const entregar = db.transaction(() => {
       const p = db.prepare('SELECT * FROM pedidos WHERE id=?').get(id);
       if (!p) throw new Error('Pedido no encontrado');
@@ -192,14 +207,14 @@ function registerHandlers() {
       db.prepare(`INSERT INTO venta_items (venta_id, producto_id, nombre, cantidad, precio_cents, combo)
                   SELECT ?, producto_id, nombre, cantidad, precio_cents, combo FROM pedido_items WHERE pedido_id=?`).run(v.lastInsertRowid, id);
       db.prepare("UPDATE pedidos SET estado='entregado', entregado_en=?, entregado_por=?, venta_id=? WHERE id=?")
-        .run(t.ts, sesion.id, v.lastInsertRowid, id);
+        .run(t.ts, s.id, v.lastInsertRowid, id);
     });
     try { entregar(); avisar(); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
   });
 
   // Cancelar un pedido pendiente: queda a la vista como cancelado, con el dinero devuelto y el motivo.
-  ipcMain.handle('pedidos:cancelar', (_e, id, { devuelto, motivo } = {}) => {
-    requireLogin();
+  ipcMain.handle('pedidos:cancelar', (e, id, { devuelto, motivo } = {}) => {
+    const s = requireLogin(e);
     const razon = String(motivo || '').trim();
     if (razon.length < 3 || razon.length > 200) return { ok: false, error: 'Escribe el motivo (3 a 200 caracteres)' };
     const cancelar = db.transaction(() => {
@@ -210,32 +225,43 @@ function registerHandlers() {
       if (dev === null) throw new Error('Monto devuelto inválido: solo números positivos, con hasta 2 decimales');
       if (dev > p.total_cents) throw new Error(`El monto devuelto no puede superar lo pagado (${bs(p.total_cents)})`);
       db.prepare("UPDATE pedidos SET estado='cancelado', devuelto_cents=?, motivo=?, cancelado_en=?, cancelado_por=? WHERE id=?")
-        .run(dev, razon, ahora().ts, sesion.id, id);
+        .run(dev, razon, ahora().ts, s.id, id);
     });
     try { cancelar(); avisar(); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
   });
 
   // Cocina: marca "listo" (el cajero lo ve y lo entrega al cliente)
-  ipcMain.handle('pedidos:listo', (_e, id) => {
-    requireLogin();
+  ipcMain.handle('pedidos:listo', (e, id) => {
+    requireCocina(e);
     db.prepare("UPDATE pedidos SET listo=1 WHERE id=? AND estado='pendiente'").run(id);
     avisar();
     return { ok: true };
   });
 
-  ipcMain.handle('pedidos:cocina', () => {
-    requireLogin();
+  ipcMain.handle('pedidos:cocina', (e) => {
+    requireCocina(e);
     const pedidos = db.prepare("SELECT id, numero, fecha, hora, listo FROM pedidos WHERE estado='pendiente' ORDER BY numero ASC").all();
     const items = db.prepare('SELECT nombre, cantidad, combo FROM pedido_items WHERE pedido_id=?');
     return pedidos.map((p) => ({ ...p, items: items.all(p.id) }));
   });
 
-  ipcMain.handle('cocina:abrir', () => { requireAdmin(); abrirCocina(); return { ok: true }; });
+  ipcMain.handle('cocina:abrir', (e) => {
+    requireAdmin(e);
+    const win = abrirCocina();
+    if (win) {
+      const id = win.webContents.id;
+      if (!cocinaIds.has(id)) {
+        cocinaIds.add(id);
+        win.once('closed', () => cocinaIds.delete(id));
+      }
+    }
+    return { ok: true };
+  });
 
   // Anular una venta ya entregada (solo admin). Nunca se borra: queda marcada.
-  ipcMain.handle('ventas:anular', (_e, id) => {
-    requireAdmin();
-    db.prepare("UPDATE ventas SET anulada=1, anulada_por=?, anulada_en=datetime('now','localtime') WHERE id=?").run(sesion.id, id);
+  ipcMain.handle('ventas:anular', (e, id) => {
+    const s = requireAdmin(e);
+    db.prepare("UPDATE ventas SET anulada=1, anulada_por=?, anulada_en=datetime('now','localtime') WHERE id=?").run(s.id, id);
     return { ok: true };
   });
 
@@ -259,10 +285,10 @@ function registerHandlers() {
     return { fecha, ventas: filas, total, tickets: validas.length, platos, devuelto, pendientes,
       promedio: validas.length ? Math.round(total / validas.length) : 0 };
   };
-  ipcMain.handle('reportes:dia', (_e, fecha) => { requireAdmin(); return reporteDia(fecha); });
+  ipcMain.handle('reportes:dia', (e, fecha) => { requireAdmin(e); return reporteDia(fecha); });
 
-  ipcMain.handle('reportes:exportar', async (_e, fecha) => {
-    requireAdmin();
+  ipcMain.handle('reportes:exportar', async (e, fecha) => {
+    requireAdmin(e);
     const r = reporteDia(fecha);
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Pedidos del día');
@@ -280,8 +306,8 @@ function registerHandlers() {
     return guardarExcel(wb, `Reporte_${fecha}.xlsx`);
   });
 
-  ipcMain.handle('catalogo:exportar', async () => {
-    requireAdmin();
+  ipcMain.handle('catalogo:exportar', async (e) => {
+    requireAdmin(e);
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Catálogo');
     ws.columns = [
@@ -301,8 +327,8 @@ function registerHandlers() {
   // Solo cuentan las ventas ENTREGADAS y no anuladas.
   const unir = (filas, clave, campo) => Object.fromEntries(filas.map((f) => [f[clave], f[campo]]));
 
-  ipcMain.handle('gestion:resumen', (_e, anio) => {
-    requireAdmin();
+  ipcMain.handle('gestion:resumen', (e, anio) => {
+    requireAdmin(e);
     const y = String(parseInt(anio, 10));
     if (!/^\d{4}$/.test(y)) throw new Error('Año inválido');
     const base = db.prepare(`SELECT substr(fecha,6,2) AS mes, COUNT(*) AS tickets, COALESCE(SUM(total_cents),0) AS total
@@ -320,8 +346,8 @@ function registerHandlers() {
     return { anio: Number(y), meses, anios };
   });
 
-  ipcMain.handle('gestion:semanas', (_e, anio, mes) => {
-    requireAdmin();
+  ipcMain.handle('gestion:semanas', (e, anio, mes) => {
+    requireAdmin(e);
     const a = parseInt(anio, 10), m = parseInt(mes, 10);
     if (!(a >= 2000 && a <= 2100) || !(m >= 1 && m <= 12)) throw new Error('Año o mes inválido');
     const ym = `${a}-${String(m).padStart(2, '0')}`;
@@ -343,8 +369,8 @@ function registerHandlers() {
   });
 
   // Formulario "de fecha hasta fecha": cuánto se vendió y cuánto dinero entró
-  ipcMain.handle('gestion:rango', (_e, desde, hasta) => {
-    requireAdmin();
+  ipcMain.handle('gestion:rango', (e, desde, hasta) => {
+    requireAdmin(e);
     const f = /^\d{4}-\d{2}-\d{2}$/;
     if (!f.test(desde) || !f.test(hasta)) return { ok: false, error: 'Elige las dos fechas' };
     if (desde > hasta) return { ok: false, error: 'La fecha "desde" no puede ser posterior a "hasta"' };
@@ -359,8 +385,8 @@ function registerHandlers() {
   });
 
   // Excel de gestión: año completo, un mes o un rango de fechas
-  ipcMain.handle('gestion:exportar', async (_e, o = {}) => {
-    requireAdmin();
+  ipcMain.handle('gestion:exportar', async (e, o = {}) => {
+    requireAdmin(e);
     const a = parseInt(o.anio, 10), m = parseInt(o.mes, 10);
     let desde, hasta, nombre, titulo;
     if (o.tipo === 'rango') {
@@ -380,8 +406,8 @@ function registerHandlers() {
   });
 
   // ---------- TICKET (se imprime al pagar, con el número de pedido) ----------
-  ipcMain.handle('ticket:imprimir', async (_e, pedidoId) => {
-    requireLogin();
+  ipcMain.handle('ticket:imprimir', async (e, pedidoId) => {
+    requireLogin(e);
     const v = db.prepare('SELECT p.*, u.usuario FROM pedidos p JOIN usuarios u ON u.id=p.usuario_id WHERE p.id=?').get(pedidoId);
     const items = db.prepare('SELECT * FROM pedido_items WHERE pedido_id=?').all(pedidoId);
     const html = `<html><head><meta charset="utf-8"><style>
