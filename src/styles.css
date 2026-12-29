@@ -1,0 +1,77 @@
+@import url('https://fonts.googleapis.com/css2?family=Bowlby+One&family=Rubik:wght@400;500;700&display=swap');
+:root{--rojo:#C8102E;--amarillo:#FFC20E;--tinta:#2B1408;--crema:#FFF8E1;--suave:#6B4A36;--linea:#E6D5B0}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Rubik',sans-serif;color:var(--tinta);background:var(--crema)}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--rojo);outline-offset:2px}
+.marca{font-family:'Bowlby One',sans-serif}
+.app{display:flex;height:100vh}
+.nav{width:200px;background:var(--tinta);padding:20px 14px;display:flex;flex-direction:column;gap:6px}
+.nav .marca{font-size:22px;color:var(--amarillo);margin-bottom:18px}
+.nav button{text-align:left;padding:12px 14px;border:0;border-radius:8px;background:transparent;color:var(--crema);font-weight:500}
+.nav button.on{background:var(--amarillo);color:var(--tinta);font-weight:700}
+.nav .yo{margin-top:auto;color:var(--amarillo);font-size:13px}
+.main{flex:1;padding:24px;overflow:auto;display:flex;flex-direction:column;gap:16px}
+.fila{display:flex;gap:10px;align-items:center}
+.btn{height:48px;padding:0 20px;border:2px solid var(--tinta);border-radius:10px;background:#fff;font-weight:500}
+.btn.pri{border:0;background:var(--amarillo);font-weight:700;box-shadow:0 3px 0 var(--rojo)}
+.btn.rojo{border:0;background:var(--rojo);color:#fff;font-weight:700}
+.input{height:48px;padding:0 14px;border:2px solid var(--tinta);border-radius:10px;background:#fff}
+.chip{height:44px;padding:0 20px;border:2px solid var(--tinta);border-radius:22px;background:transparent;font-weight:500}
+.chip.on{background:var(--rojo);border-color:var(--rojo);color:#fff;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+.card{height:120px;border:2px solid var(--tinta);border-radius:14px;background:#fff;text-align:left;padding:14px;display:flex;flex-direction:column;justify-content:space-between}
+.precio{background:var(--amarillo);padding:4px 12px;border-radius:8px;font-weight:700;align-self:flex-start}
+.lateral{width:340px;background:#fff;border-left:4px solid var(--rojo);padding:22px;display:flex;flex-direction:column;gap:10px}
+.linea{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--linea)}
+.total{font-size:32px;font-weight:700;color:var(--rojo)}
+table{width:100%;border-collapse:collapse;background:#fff}
+th,td{padding:10px 14px;text-align:left;border-bottom:1px solid var(--linea)}
+th{background:var(--rojo);color:#fff;font-weight:500}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.kpi{border:2px solid var(--tinta);border-radius:14px;padding:16px;background:#fff}
+.kpi b{display:block;font-size:28px}
+.kpi.r{background:var(--rojo);color:#fff;border-color:var(--rojo)}.kpi.a{background:var(--amarillo);border-color:var(--amarillo)}
+.error{color:var(--rojo);font-weight:500}
+.login{display:flex;height:100vh}
+.login .izq{width:50%;background:var(--rojo);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;color:var(--crema)}
+.login .izq .marca{font-size:60px;color:var(--amarillo)}
+.login .der{flex:1;display:flex;align-items:center;justify-content:center}
+.login form{width:380px;display:flex;flex-direction:column;gap:16px}
+.login label{display:flex;flex-direction:column;gap:6px;font-weight:500}
+
+/* ---- estados de pedido (siempre con texto + ícono, nunca solo color) ---- */
+.badge{display:inline-block;padding:3px 10px;border-radius:999px;font-weight:700;font-size:13px;white-space:nowrap}
+.badge.pendiente{background:var(--amarillo);color:var(--tinta)}
+.badge.entregado{background:var(--tinta);color:var(--crema)}
+.badge.cancelado{background:var(--rojo);color:#fff}
+.sub{display:block;font-size:12px;color:var(--suave);margin-top:2px}
+.panel{background:#fff;border:2px solid var(--tinta);border-radius:14px;padding:16px}
+.btn.chico{height:36px;padding:0 14px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap}
+
+/* ---- pantalla de cocina ---- */
+.cocina{min-height:100vh;background:var(--crema);padding:20px;display:flex;flex-direction:column;gap:16px}
+.cocina header{display:flex;justify-content:space-between;align-items:center;background:var(--rojo);color:#fff;padding:12px 20px;border-radius:14px}
+.cocina header .marca{font-size:26px;color:var(--amarillo)}
+.tarjetas{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
+.tarjeta{background:#fff;border:3px solid var(--tinta);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px}
+.tarjeta.tarde{border-color:var(--rojo);box-shadow:0 0 0 3px var(--rojo)}
+.tarjeta.listo{background:#FFF3C4;border-color:var(--amarillo)}
+.tarjeta .num{font-family:'Bowlby One',sans-serif;font-size:34px}
+.tarjeta ul{margin:0;padding:0;list-style:none;font-size:22px;font-weight:500;display:flex;flex-direction:column;gap:6px}
+.tarjeta .tiempo{font-weight:700}
+
+/* ---- botón de combo (plato + refresco) ---- */
+.card{min-width:0;overflow:hidden}
+.combo-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:46px;padding:6px 8px 6px 12px;
+  border:0;border-radius:10px;background:var(--rojo);color:#fff;text-align:left;font-weight:700;font-size:15px;
+  box-shadow:0 3px 0 #8F0B20;transition:transform .08s,box-shadow .08s,background .12s}
+.combo-btn:hover{background:#A80D26}
+.combo-btn:active{transform:translateY(2px);box-shadow:0 1px 0 #8F0B20}
+.combo-btn .t{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+.combo-btn small{font-weight:400;font-size:12px;opacity:.92}
+.combo-btn .p{background:var(--amarillo);color:var(--tinta);padding:4px 8px;border-radius:8px;white-space:nowrap;font-size:14px}
+
+.card > button:focus-visible,.combo-btn:focus-visible{outline:3px solid var(--tinta)!important;outline-offset:2px}
